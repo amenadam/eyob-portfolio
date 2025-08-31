@@ -72,7 +72,10 @@ const projectWizard = new Scenes.WizardScene(
           images: ctx.wizard.state.images, // array of URLs
         };
 
-        await axios.post("http://localhost:3000/api/projects", payload);
+        await axios.post(
+          "https://eyob-portfolio-virid.vercel.app/api/projects",
+          payload
+        );
 
         await ctx.reply(
           "✅ Project uploaded successfully!",
@@ -103,7 +106,7 @@ const projectWizard = new Scenes.WizardScene(
         await sharp(response.data).jpeg({ quality: 70 }).toFile(savePath);
 
         // build public URL (assuming express.static is serving uploads/)
-        const publicUrl = `http://localhost:3000/bot/uploads/${filename}`;
+        const publicUrl = `https://eyob-portfolio-virid.vercel.app/bot/uploads/${filename}`;
         ctx.wizard.state.images.push(publicUrl);
 
         await ctx.reply(
