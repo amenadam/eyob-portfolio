@@ -2,11 +2,46 @@ require("dotenv").config();
 const { Telegraf, Markup, Scenes, session } = require("telegraf");
 const axios = require("axios");
 const sharp = require("sharp");
-const fs = require("fs");
-const path = require("path");
+const mongoose = require("mongoose");
 
 // Initialize bot
 const bot = new Telegraf(process.env.BOT_TOKEN);
+
+// Connect to MongoDB
+const connectDB = async () => {
+  try {
+    await mongoose.connect(process.env.MONGO_URI);
+    console.log("MongoDB connected for bot");
+  } catch (error) {
+    console.error("MongoDB connection error:", error);
+    process.exit(1);
+  }
+};
+
+// Import Project model
+const Project = require("../models/Project");
+
+// Function to process and store image in MongoDB
+async function processAndStoreImage(imageBuffer, filename) {
+  try {
+    console.log("Processing and storing image in MongoDB...");
+
+    // Compress and convert to buffer
+    const compressedImage = await sharp(imageBuffer)
+      .jpeg({ quality: 70 })
+      .toBuffer();
+
+    return {
+      data: compressedImage,
+      contentType: "image/jpeg",
+      filename: filename,
+      size: compressedImage.length,
+    };
+  } catch (error) {
+    console.error("Image processing failed:", error.message);
+    throw new Error("Failed to process image: " + error.message);
+  }
+}
 
 const projectWizard = new Scenes.WizardScene(
   "project-wizard",
@@ -25,11 +60,11 @@ const projectWizard = new Scenes.WizardScene(
     ctx.wizard.state.description = ctx.message.text;
     await ctx.reply(
       "Choose the category:",
-      Markup.keyboard(
+      Markup.keyboard([
         ["Logo Design", "Branding"],
         ["Web Design", "Illustration"],
-        ["UI/UX", "Poster"]
-      ).oneTime()
+        ["UI/UX", "Poster"],
+      ]).oneTime()
     );
     return ctx.wizard.next();
   },
@@ -63,58 +98,63 @@ const projectWizard = new Scenes.WizardScene(
       }
 
       try {
-        // Prepare JSON request body
-        const payload = {
+        // Prepare project data
+        const projectData = {
           title: ctx.wizard.state.title,
           description: ctx.wizard.state.description,
           category: ctx.wizard.state.category,
           tools: ctx.wizard.state.tools,
-          images: ctx.wizard.state.images, // array of URLs
+          images: ctx.wizard.state.images, // array of image objects
         };
 
-        await axios.post(
-          "https://eyob-portfolio-virid.vercel.app/api/projects",
-          payload
-        );
+        console.log("Creating project in MongoDB...");
+
+        // Create project in MongoDB
+        const project = new Project(projectData);
+        await project.save();
+
+        console.log("Project created successfully:", project._id);
 
         await ctx.reply(
           "✅ Project uploaded successfully!",
           Markup.removeKeyboard()
         );
       } catch (err) {
-        console.error("Upload failed:", err.message);
-        await ctx.reply("❌ Failed to upload project.");
+        console.error("Project upload failed:", err.message);
+        await ctx.reply("❌ Failed to upload project. Please try again later.");
       }
 
       return ctx.scene.leave();
     }
 
     if (ctx.message.photo) {
-      const photoId = ctx.message.photo.pop().file_id;
-      const fileLink = await ctx.telegram.getFileLink(photoId);
-
       try {
-        // download
+        const photoId = ctx.message.photo.pop().file_id;
+        const fileLink = await ctx.telegram.getFileLink(photoId);
+
+        console.log("Downloading image from Telegram...");
+
+        // Download image
         const response = await axios.get(fileLink.href, {
           responseType: "arraybuffer",
+          timeout: 30000,
         });
 
-        // compress
-        const filename = `compressed-${Date.now()}.jpg`;
-        const savePath = path.join(__dirname, "/uploads", filename);
+        // Process and store image
+        const filename = `project_image_${Date.now()}.jpg`;
+        const processedImage = await processAndStoreImage(
+          response.data,
+          filename
+        );
 
-        await sharp(response.data).jpeg({ quality: 70 }).toFile(savePath);
-
-        // build public URL (assuming express.static is serving uploads/)
-        const publicUrl = `https://eyob-portfolio-virid.vercel.app/bot/uploads/${filename}`;
-        ctx.wizard.state.images.push(publicUrl);
+        ctx.wizard.state.images.push(processedImage);
 
         await ctx.reply(
-          `✅ Image added (${ctx.wizard.state.images.length})\nSend another or type 'finish'.`
+          `✅ Image added (${ctx.wizard.state.images.length}/3)\nSend another or type 'finish'.`
         );
       } catch (err) {
-        console.error("Image error:", err.message);
-        await ctx.reply("❌ Failed to process image.");
+        console.error("Image processing error:", err.message);
+        await ctx.reply("❌ Failed to process image. Please try again.");
       }
     } else {
       await ctx.reply("Please upload a photo or type 'finish'.");
@@ -128,9 +168,30 @@ bot.use(stage.middleware());
 
 bot.start((ctx) => ctx.scene.enter("project-wizard"));
 
-const startBot = () => {
-  bot.launch();
-  console.log("bot started");
+// Error handling
+bot.catch((err, ctx) => {
+  console.error(`Error for ${ctx.updateType}:`, err);
+  ctx.reply("An error occurred. Please try again.");
+});
+
+const startBot = async () => {
+  try {
+    await connectDB();
+    bot.launch();
+    console.log("Bot started with MongoDB image storage");
+  } catch (error) {
+    console.error("Failed to start bot:", error);
+  }
 };
+
+// Handle graceful shutdown
+process.once("SIGINT", () => {
+  mongoose.connection.close();
+  bot.stop("SIGINT");
+});
+process.once("SIGTERM", () => {
+  mongoose.connection.close();
+  bot.stop("SIGTERM");
+});
 
 module.exports = startBot;

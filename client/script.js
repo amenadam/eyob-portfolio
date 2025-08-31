@@ -1,5 +1,5 @@
 // API configuration
-const API_URL = "http://localhost:3000/api/projects";
+const API_URL = "https://portfolio-9pxl.onrender.com/api/projects";
 const PROJECTS_LIMIT = 6; // Number of projects to display by default
 
 // DOM Elements
